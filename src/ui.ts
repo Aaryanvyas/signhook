@@ -1,13 +1,18 @@
 import type { WebhookPreset } from "./presets.js";
+import type { TenantWorkspace } from "./types.js";
 
 export function renderWorkbenchHtml(options: {
   port: number;
   defaultTarget: string;
   presets: WebhookPreset[];
+  cloudMode: boolean;
+  planLabel: string;
 }): string {
   const initialConfig = JSON.stringify({
     port: options.port,
     defaultTarget: options.defaultTarget,
+    cloudMode: options.cloudMode,
+    planLabel: options.planLabel,
     presets: options.presets.map((p) => ({ id: p.id, label: p.label, provider: p.provider })),
   }).replace(/</g, "\\u003c");
 
@@ -60,6 +65,17 @@ export function renderWorkbenchHtml(options: {
       color: var(--accent);
       border: 1px solid rgba(56,189,248,0.28);
     }
+    .nav-link {
+      text-decoration: none;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: #a5b4fc;
+      border: 1px solid #312e81;
+      background: rgba(79, 70, 229, 0.16);
+      padding: 5px 10px;
+      border-radius: 7px;
+    }
+    .nav-link:hover { background: rgba(79, 70, 229, 0.28); }
     .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     input, select, textarea, button {
       font: inherit;
@@ -162,6 +178,7 @@ export function renderWorkbenchHtml(options: {
       <span>SignHook</span>
       <span class="pill" id="ingestUrl"></span>
       <button type="button" id="copyIngest">Copy URL</button>
+      <a class="nav-link" href="/pricing" id="planLink"></a>
     </div>
     <div class="toolbar">
       <select id="presetSelect" aria-label="Synthetic webhook preset"></select>
@@ -195,6 +212,7 @@ export function renderWorkbenchHtml(options: {
     const BOOT = ${initialConfig};
     const ingestEndpoint = window.location.origin + "/in/default";
     document.getElementById("ingestUrl").textContent = "POST " + ingestEndpoint;
+    document.getElementById("planLink").textContent = "Cloud & Pro (" + BOOT.planLabel + ")";
 
     const presetSelect = document.getElementById("presetSelect");
     BOOT.presets.forEach((p) => {
@@ -269,7 +287,6 @@ export function renderWorkbenchHtml(options: {
         return;
       }
 
-      // Replay & Re-sign Card
       const replayCard = createEl("div", { className: "card" });
       replayCard.appendChild(createEl("h2", null, "Sign Verification & Localhost Replay"));
 
@@ -343,7 +360,6 @@ export function renderWorkbenchHtml(options: {
       replayCard.appendChild(actionRow);
       ws.appendChild(replayCard);
 
-      // Editable Raw Body Card
       const bodyCard = createEl("div", { className: "card" });
       bodyCard.appendChild(createEl("h2", null, "Payload (Editable before Replay)"));
       let pretty = ev.rawBody;
@@ -353,13 +369,11 @@ export function renderWorkbenchHtml(options: {
       bodyCard.appendChild(editor);
       ws.appendChild(bodyCard);
 
-      // Headers Card
       const headersCard = createEl("div", { className: "card" });
       headersCard.appendChild(createEl("h2", null, "Captured Headers"));
       headersCard.appendChild(createEl("pre", null, JSON.stringify(ev.headers, null, 2)));
       ws.appendChild(headersCard);
 
-      // Replay History Card
       const historyCard = createEl("div", { className: "card" });
       historyCard.appendChild(createEl("h2", null, "Replay History (" + ev.replays.length + ")"));
       if (ev.replays.length === 0) {
@@ -369,7 +383,8 @@ export function renderWorkbenchHtml(options: {
           const row = createEl("div", { className: "replay-row" });
           const left = createEl("span", { className: r.statusCode && r.statusCode < 400 ? "status-ok" : "status-err" },
             (r.statusCode !== null ? "HTTP " + r.statusCode : "ERROR") + " -> " + r.targetUrl);
-          const right = createEl("span", { className: "muted" }, r.durationMs + "ms • " + (r.signed ? "re-signed (" + r.provider + ")" : "unsigned"));
+          const right = createEl("span", { className: "muted" },
+            r.durationMs + "ms • " + r.attemptsUsed + " attempt(s) • " + (r.signed ? "re-signed (" + r.provider + ")" : "unsigned"));
           row.appendChild(left);
           row.appendChild(right);
           historyCard.appendChild(row);
@@ -402,6 +417,121 @@ export function renderWorkbenchHtml(options: {
     });
 
     loadEvents();
+  </script>
+</body>
+</html>`;
+}
+
+export function renderPricingHtml(options: {
+  workspace: TenantWorkspace;
+  cloudMode: boolean;
+  proCheckoutUrl: string;
+  teamCheckoutUrl: string;
+}): string {
+  const esc = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SignHook Cloud &amp; Pricing</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0b0d14; --panel:#131724; --border:#283047; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --ok:#34d399; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 28px 20px 60px; }
+    .top { display:flex; justify-content:space-between; align-items:center; margin-bottom:26px; }
+    .back { color:var(--accent); text-decoration:none; font-weight:600; }
+    h1 { margin: 0 0 8px; font-size: 1.9rem; }
+    .muted { color: var(--muted); }
+    .tiers { display:grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap:16px; margin-top:24px; }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px; display:flex; flex-direction:column; gap:10px; }
+    .card.featured { border-color: var(--accent); }
+    .price { font-size: 2rem; font-weight: 800; }
+    .price span { font-size: 0.9rem; font-weight: 500; color: var(--muted); }
+    ul { margin: 6px 0; padding-left: 18px; color: var(--muted); }
+    li { margin-bottom: 6px; }
+    a.btn, button.btn {
+      display:inline-block; text-align:center; padding:9px 14px; border-radius:8px; font-weight:600;
+      text-decoration:none; background:#0284c7; color:#fff; border:none; cursor:pointer; margin-top:auto;
+    }
+    a.btn.alt { background:#1e293b; color:var(--text); border:1px solid var(--border); }
+    .box { margin-top:26px; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:18px; }
+    input { width:100%; padding:8px 10px; background:#0b0d14; border:1px solid var(--border); color:var(--text); border-radius:7px; margin:8px 0; font-family:ui-monospace, monospace; }
+    code { font-family:ui-monospace, monospace; background:#0b0d14; padding:2px 6px; border-radius:5px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <strong>SignHook Cloud &amp; Open Core</strong>
+      <a class="back" href="/">← Back to Workbench</a>
+    </div>
+    <h1>Local Dev Is Free. Cloud Relay &amp; Team Alerts Scale With You.</h1>
+    <p class="muted">
+      Active channel: <code>${esc(options.workspace.channel)}</code> •
+      Plan: <code>${esc(options.workspace.plan.toUpperCase())}</code> •
+      Usage: <code>${options.workspace.ingestCount}</code> ingests / <code>${options.workspace.replayCount}</code> replays
+      (${options.cloudMode ? "Cloud quota mode active" : "Local unlimited MIT mode"})
+    </p>
+
+    <div class="tiers">
+      <div class="card">
+        <h3>Open Source / Hobby</h3>
+        <div class="price">$0 <span>/ forever</span></div>
+        <ul>
+          <li>Full local MIT CLI &amp; Workbench UI</li>
+          <li>Stripe, GitHub, Shopify &amp; HMAC signing</li>
+          <li>Up to 500 monthly ingests in Cloud mode</li>
+        </ul>
+        <a class="btn alt" href="/">Run Locally</a>
+      </div>
+
+      <div class="card featured">
+        <h3>Indie Pro</h3>
+        <div class="price">$9 <span>/ month</span></div>
+        <ul>
+          <li>Permanent public HTTPS ingest endpoint</li>
+          <li>25,000 monthly webhooks &amp; 10,000 replays</li>
+          <li>Automatic exponential retries (up to 3x)</li>
+          <li>Slack &amp; Discord 5xx failure alerts</li>
+        </ul>
+        <a class="btn" href="${esc(options.proCheckoutUrl)}">Upgrade to Pro</a>
+      </div>
+
+      <div class="card">
+        <h3>Team</h3>
+        <div class="price">$29 <span>/ month</span></div>
+        <ul>
+          <li>250,000 monthly webhooks &amp; 100,000 replays</li>
+          <li>Up to 5x automatic delivery retries</li>
+          <li>Shared channel vaults &amp; webhook alerts</li>
+        </ul>
+        <a class="btn" href="${esc(options.teamCheckoutUrl)}">Upgrade to Team</a>
+      </div>
+    </div>
+
+    <div class="box">
+      <h3>Failure Alert Webhook (Pro / Team)</h3>
+      <p class="muted">Receive a Slack or Discord JSON notification whenever a replayed webhook returns HTTP 5xx or fails delivery.</p>
+      <input type="url" id="alertUrl" value="${esc(options.workspace.alertWebhookUrl ?? "")}" placeholder="https://hooks.slack.com/services/... or Discord webhook URL" />
+      <button type="button" class="btn" id="saveAlert">Save Alert Webhook</button>
+      <span id="saveMsg" class="muted" style="margin-left:10px;"></span>
+    </div>
+  </div>
+  <script>
+    document.getElementById("saveAlert").addEventListener("click", async () => {
+      const msg = document.getElementById("saveMsg");
+      const res = await fetch("/api/tenants/settings", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ alertWebhookUrl: document.getElementById("alertUrl").value }),
+      });
+      const data = await res.json();
+      msg.textContent = res.ok ? "Saved alert webhook for channel '" + data.workspace.channel + "'." : (data.error || "Save failed");
+    });
   </script>
 </body>
 </html>`;

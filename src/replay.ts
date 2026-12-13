@@ -29,6 +29,8 @@ export interface ReplayOptions {
   provider: WebhookProvider;
   secret?: string;
   timeoutMs?: number;
+  maxRetries?: number;
+  retryDelayMs?: number;
 }
 
 export async function executeReplay(options: ReplayOptions): Promise<ReplayAttempt> {
@@ -55,48 +57,67 @@ export async function executeReplay(options: ReplayOptions): Promise<ReplayAttem
     forwardHeaders["content-type"] = "application/json";
   }
 
-  let signed = false;
-  if (options.provider !== "none" && options.secret) {
-    Object.assign(forwardHeaders, signWebhookPayload(options.rawBody, options.provider, options.secret));
-    signed = true;
-  }
-
+  const maxAttempts = Math.max(1, 1 + Math.min(options.maxRetries ?? 0, 5));
+  const retryDelayMs = options.retryDelayMs ?? 150;
   const started = performance.now();
   const id = `rpl_${crypto.randomUUID().slice(0, 8)}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 15000);
 
-  try {
-    const response = await fetch(parsedUrl.toString(), {
-      method: "POST",
-      headers: forwardHeaders,
-      body: options.rawBody,
-      signal: controller.signal,
-    });
-    const text = await response.text();
-    return {
-      id,
-      targetUrl: parsedUrl.toString(),
-      provider: options.provider,
-      signed,
-      statusCode: response.status,
-      durationMs: Math.round(performance.now() - started),
-      responseBody: text.slice(0, 4000),
-      sentAt: new Date().toISOString(),
-    };
-  } catch (err) {
-    return {
-      id,
-      targetUrl: parsedUrl.toString(),
-      provider: options.provider,
-      signed,
-      statusCode: null,
-      durationMs: Math.round(performance.now() - started),
-      responseBody: "",
-      error: (err as Error).message,
-      sentAt: new Date().toISOString(),
-    };
-  } finally {
-    clearTimeout(timer);
+  let lastAttempt: ReplayAttempt | null = null;
+
+  for (let attemptNum = 1; attemptNum <= maxAttempts; attemptNum += 1) {
+    const attemptHeaders = { ...forwardHeaders };
+    let signed = false;
+    if (options.provider !== "none" && options.secret) {
+      Object.assign(attemptHeaders, signWebhookPayload(options.rawBody, options.provider, options.secret));
+      signed = true;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 15000);
+
+    try {
+      const response = await fetch(parsedUrl.toString(), {
+        method: "POST",
+        headers: attemptHeaders,
+        body: options.rawBody,
+        signal: controller.signal,
+      });
+      const text = await response.text();
+      lastAttempt = {
+        id,
+        targetUrl: parsedUrl.toString(),
+        provider: options.provider,
+        signed,
+        statusCode: response.status,
+        attemptsUsed: attemptNum,
+        durationMs: Math.round(performance.now() - started),
+        responseBody: text.slice(0, 4000),
+        sentAt: new Date().toISOString(),
+      };
+      if (response.status < 500) {
+        return lastAttempt;
+      }
+    } catch (err) {
+      lastAttempt = {
+        id,
+        targetUrl: parsedUrl.toString(),
+        provider: options.provider,
+        signed,
+        statusCode: null,
+        attemptsUsed: attemptNum,
+        durationMs: Math.round(performance.now() - started),
+        responseBody: "",
+        error: (err as Error).message,
+        sentAt: new Date().toISOString(),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (attemptNum < maxAttempts) {
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attemptNum));
+    }
   }
+
+  return lastAttempt!;
 }

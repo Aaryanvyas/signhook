@@ -5,7 +5,7 @@ import { createSignhookServer } from "./server.js";
 import { signWebhookPayload, verifyWebhookSignature } from "./signing.js";
 import type { WebhookProvider } from "./types.js";
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 
 const HELP_TEXT = `signhook v${VERSION} — Webhook inspector, cryptographic re-signer & localhost replay workbench.
 
@@ -15,7 +15,9 @@ Usage:
   signhook verify --provider <stripe|github|shopify|hmac-sha256> --secret <sec> --header <sig> --file <payload.json>
 
 Options:
-  --port <num>            Port for the local workbench & capture server (default: 4040)
+  --port <num>            Port for the workbench & capture server (default: process.env.PORT or 4040)
+  --host <addr>           Bind address (default: 127.0.0.1; use 0.0.0.0 in Cloud/Docker)
+  --cloud                 Enable multi-tenant Cloud quota & Pro/Team billing enforcement
   --target <url>          Default target URL for localhost replays (default: http://localhost:3000/api/webhooks)
   --store <path>          Persist captured webhooks to JSON file (default: .signhook/events.json)
   --no-store              Keep captured events in memory only
@@ -89,34 +91,43 @@ export function runCli(argv: string[] = process.argv.slice(2)): number | Promise
     return 2;
   }
 
-  const port = Number(getArg(argv, "--port") ?? "4040");
+  const port = Number(getArg(argv, "--port") ?? process.env.PORT ?? "4040");
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     console.error("Error: --port must be a valid TCP port (0-65535).");
     return 2;
   }
 
+  const cloudMode = argv.includes("--cloud") || process.env.SIGNHOOK_CLOUD_MODE === "true";
+  const host = getArg(argv, "--host") ?? (cloudMode ? "0.0.0.0" : "127.0.0.1");
   const targetUrl = getArg(argv, "--target") ?? "http://localhost:3000/api/webhooks";
   const storeFile = argv.includes("--no-store")
     ? null
     : path.resolve(getArg(argv, "--store") ?? ".signhook/events.json");
+  const tenantStoreFile = argv.includes("--no-store")
+    ? null
+    : path.resolve(path.dirname(storeFile ?? ".signhook/events.json"), "tenants.json");
   const autoForward = argv.includes("--forward");
   const forwardProvider = (getArg(argv, "--provider") ?? "none") as WebhookProvider;
   const forwardSecret = getArg(argv, "--secret");
 
   const { server } = createSignhookServer({
     port,
+    host,
     targetUrl,
     storeFile,
+    tenantStoreFile,
+    cloudMode,
     autoForward,
     forwardProvider,
     forwardSecret,
   });
 
-  server.listen(port, "127.0.0.1", () => {
+  server.listen(port, host, () => {
     const addr = server.address();
     const boundPort = typeof addr === "object" && addr ? addr.port : port;
-    console.log(`SignHook workbench listening at http://127.0.0.1:${boundPort}`);
-    console.log(`Capture endpoint:           POST http://127.0.0.1:${boundPort}/in/default`);
+    console.log(`SignHook workbench listening at http://${host}:${boundPort}`);
+    console.log(`Capture endpoint:           POST http://${host}:${boundPort}/in/default`);
+    console.log(`Pricing / Cloud plans:      http://${host}:${boundPort}/pricing`);
     console.log(`Default replay target:      ${targetUrl}`);
   });
 

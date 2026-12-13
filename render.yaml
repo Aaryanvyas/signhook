@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: signhook-cloud
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: node dist/cli.js start --cloud --host 0.0.0.0 --store /tmp/signhook/events.json
+    healthCheckPath: /health
+    envVars:
+      - key: SIGNHOOK_CLOUD_MODE
+        value: "true"
+      - key: STRIPE_BILLING_WEBHOOK_SECRET
+        sync: false
+      - key: SIGNHOOK_PRO_CHECKOUT_URL
+        sync: false
+      - key: SIGNHOOK_TEAM_CHECKOUT_URL
+        sync: false

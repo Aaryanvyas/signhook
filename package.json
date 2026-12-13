@@ -1,6 +1,6 @@
 {
   "name": "signhook",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-dependency webhook inspector, cryptographic signature re-signer (Stripe, GitHub, Shopify, HMAC), synthetic event tester, and localhost replay workbench.",
   "license": "MIT",
   "type": "module",

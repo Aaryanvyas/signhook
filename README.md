@@ -8,6 +8,8 @@
 
 Stop failing `stripe.webhooks.constructEvent()` or GitHub HMAC checks whenever you tweak and replay a JSON payload against `localhost`.
 
+![SignHook Workbench](docs/workbench.png)
+
 ---
 
 ## Why SignHook?
@@ -18,7 +20,7 @@ When debugging webhooks locally, simply re-POSTing a captured JSON body breaks c
 1. **Local Workbench UI (`http://127.0.0.1:4040`)** — Captures incoming `POST /in/:channel` requests with exact raw bytes, headers, and query params.
 2. **Edit, Re-Sign & Replay** — Modify any JSON field in the browser editor, pick `stripe`, `github`, `shopify`, or `hmac-sha256`, enter your local webhook secret (`whsec_...`), and click **Re-sign & Replay**. SignHook computes a fresh valid cryptographic header over the exact body bytes and POSTs it to your local handler.
 3. **Offline Synthetic Presets** — Trigger realistic signed webhooks (`checkout.session.completed`, `invoice.payment_failed`, `pull_request.opened`, `orders/create`) in 1 click without hitting external APIs.
-4. **CLI Signing & Verification** — Generate or verify signatures cleanly inside scripts and CI pipelines.
+4. **Hosted Cloud & Open-Core Mode (`--cloud`)** — Built-in per-channel plan quotas (`free`, `pro`, `team`), exponential retries on HTTP `5xx`, Slack/Discord failure alerts, `/pricing` upgrade UI, and verified Stripe billing webhook handling (`POST /api/billing/webhook`).
 5. **Zero Runtime Dependencies** — Built purely on TypeScript + Node.js (`node:http`, `node:crypto`).
 
 ---
@@ -34,7 +36,7 @@ npm start -- --port 4040 --target http://localhost:3000/api/webhooks
 
 Open **`http://127.0.0.1:4040`** in your browser and send test events or point webhooks to `POST http://127.0.0.1:4040/in/default`.
 
-Once published to npm, teams can run it directly with:
+Once published to npm, run it anywhere with:
 
 ```bash
 npx signhook --port 4040 --target http://localhost:3000/api/webhooks/stripe
@@ -51,7 +53,9 @@ Usage:
   signhook verify --provider <stripe|github|shopify|hmac-sha256> --secret <sec> --header <sig> --file <payload.json>
 
 Options:
-  --port <num>            Port for local workbench & capture server (default: 4040)
+  --port <num>            Port for workbench & capture server (default: process.env.PORT or 4040)
+  --host <addr>           Bind address (default: 127.0.0.1; 0.0.0.0 in Cloud/Docker)
+  --cloud                 Enable multi-tenant Cloud quota & Pro/Team billing enforcement
   --target <url>          Default replay target URL (default: http://localhost:3000/api/webhooks)
   --store <path>          Persist captured webhooks to JSON (default: .signhook/events.json)
   --no-store              Keep events in memory only
@@ -73,20 +77,26 @@ Options:
 
 ---
 
-## Open-Core & Hosted Pro Roadmap
+## Hosting SignHook Cloud (Docker / Render / Pro Billing)
 
-The local CLI, cryptographic signer, test runner, and self-hosted workbench are **100% open source (MIT)**.
+Deploy as a hosted SaaS using the included [Dockerfile](Dockerfile) or [render.yaml](render.yaml) with `--cloud`:
 
-Built to support a clean SaaS / Commercial Pro upgrade path on top of the open core:
+| Plan | Price | Monthly Quotas | Retries & Alerts |
+|---|---|---|---|
+| **Open Source / Hobby** | `$0` | 500 ingests / 100 replays (unlimited locally) | Local workbench & signing |
+| **Indie Pro** | `$9/mo` | 25,000 ingests / 10,000 replays | Up to `3x` automatic retries + Slack/Discord `5xx` alerts |
+| **Team** | `$29/mo` | 250,000 ingests / 100,000 replays | Up to `5x` automatic retries + Slack/Discord `5xx` alerts |
 
-- **Free / Open Source (MIT):** Unlimited local capture, editing, re-signing, localhost replay, CLI signing, and synthetic presets.
-- **SignHook Cloud / Pro (Planned Hosted Tier):** Permanent public HTTPS ingest URLs (`https://in.<your-domain>/<channel>`), long-term Postgres/S3 event retention, automatic retry queues on 5xx, Slack/Discord failure alerts, and shared team replay workspaces (Stripe / LemonSqueezy / Razorpay checkout integration).
+Set these environment variables (see [.env.example](.env.example)) when deploying:
+- `SIGNHOOK_CLOUD_MODE=true`
+- `STRIPE_BILLING_WEBHOOK_SECRET=whsec_...` — enables `POST /api/billing/webhook` to verify `checkout.session.completed`, `customer.subscription.updated`, and `customer.subscription.deleted` events and upgrade/downgrade `metadata.channel` plans automatically.
+- `SIGNHOOK_PRO_CHECKOUT_URL` / `SIGNHOOK_TEAM_CHECKOUT_URL` — Stripe Payment Links shown on `/pricing`.
 
 ---
 
 ## Contributing
 
-Contributions are welcome! Check [CONTRIBUTING.md](CONTRIBUTING.md) and open `good first issue` tickets to add providers (Svix/Clerk, Linear, Slack, Twilio), Vitest/Playwright fixture export, or UI improvements.
+Contributions are welcome! Check [CONTRIBUTING.md](CONTRIBUTING.md) and open `good first issue` tickets to add providers (Svix/Clerk, Linear, Slack, Twilio), test snippet export, or UI improvements.
 
 ## License
 

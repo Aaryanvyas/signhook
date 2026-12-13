@@ -1,11 +1,12 @@
 import crypto from "node:crypto";
 import http from "node:http";
+import { applyBillingWebhook, dispatchFailureAlert, PLAN_LIMITS, TenantStore } from "./cloud.js";
 import { WEBHOOK_PRESETS } from "./presets.js";
 import { executeReplay } from "./replay.js";
 import { detectWebhookProvider, signWebhookPayload, verifyWebhookSignature } from "./signing.js";
 import { WebhookStore } from "./store.js";
 import type { CapturedWebhook, WebhookProvider } from "./types.js";
-import { renderWorkbenchHtml } from "./ui.js";
+import { renderPricingHtml, renderWorkbenchHtml } from "./ui.js";
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
 
@@ -46,18 +47,33 @@ export interface ServerOptions {
   host?: string;
   targetUrl?: string;
   storeFile?: string | null;
+  tenantStoreFile?: string | null;
+  cloudMode?: boolean;
+  billingSecret?: string;
+  proCheckoutUrl?: string;
+  teamCheckoutUrl?: string;
   autoForward?: boolean;
   forwardProvider?: WebhookProvider;
   forwardSecret?: string;
+  retryDelayMs?: number;
 }
 
 export function createSignhookServer(options: ServerOptions = {}): {
   server: http.Server;
   store: WebhookStore;
+  tenantStore: TenantStore;
 } {
   const port = options.port ?? 4040;
   const defaultTarget = options.targetUrl ?? "http://localhost:3000/api/webhooks";
+  const cloudMode = Boolean(options.cloudMode);
+  const billingSecret = options.billingSecret ?? process.env.STRIPE_BILLING_WEBHOOK_SECRET ?? "";
+  const proCheckoutUrl =
+    options.proCheckoutUrl ?? process.env.SIGNHOOK_PRO_CHECKOUT_URL ?? "https://github.com/sponsors/Aaryanvyas";
+  const teamCheckoutUrl =
+    options.teamCheckoutUrl ?? process.env.SIGNHOOK_TEAM_CHECKOUT_URL ?? "https://github.com/sponsors/Aaryanvyas";
+
   const store = new WebhookStore({ filePath: options.storeFile ?? null });
+  const tenantStore = new TenantStore({ filePath: options.tenantStoreFile ?? null, cloudMode });
 
   const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
@@ -68,19 +84,68 @@ export function createSignhookServer(options: ServerOptions = {}): {
       if (method === "GET" && pathname === "/") {
         const addr = server.address();
         const actualPort = typeof addr === "object" && addr ? addr.port : port;
+        const ws = tenantStore.getOrCreate("default");
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         res.end(
           renderWorkbenchHtml({
             port: actualPort,
             defaultTarget,
             presets: WEBHOOK_PRESETS,
+            cloudMode,
+            planLabel: cloudMode ? ws.plan.toUpperCase() : "MIT LOCAL",
+          }),
+        );
+        return;
+      }
+
+      if (method === "GET" && pathname === "/pricing") {
+        const channel = reqUrl.searchParams.get("channel") || "default";
+        const ws = tenantStore.getOrCreate(channel);
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(
+          renderPricingHtml({
+            workspace: ws,
+            cloudMode,
+            proCheckoutUrl,
+            teamCheckoutUrl,
           }),
         );
         return;
       }
 
       if (method === "GET" && pathname === "/health") {
-        sendJson(res, 200, { ok: true, events: store.list().length });
+        sendJson(res, 200, { ok: true, cloudMode, events: store.list().length });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/tenants/current") {
+        const channel = reqUrl.searchParams.get("channel") || "default";
+        const workspace = tenantStore.getOrCreate(channel);
+        sendJson(res, 200, { cloudMode, workspace, limits: PLAN_LIMITS[workspace.plan] });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/tenants/settings") {
+        const parsed = JSON.parse((await readBody(req)) || "{}") as {
+          channel?: string;
+          alertWebhookUrl?: string;
+        };
+        const workspace = tenantStore.updateSettings(parsed.channel || "default", {
+          alertWebhookUrl: parsed.alertWebhookUrl,
+        });
+        sendJson(res, 200, { workspace });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/billing/webhook") {
+        if (!billingSecret) {
+          sendJson(res, 503, { error: "STRIPE_BILLING_WEBHOOK_SECRET is not configured." });
+          return;
+        }
+        const rawBody = await readBody(req);
+        const headers = normalizeHeaders(req.headers);
+        const result = applyBillingWebhook({ rawBody, headers, billingSecret, tenantStore });
+        sendJson(res, result.status, result);
         return;
       }
 
@@ -99,8 +164,16 @@ export function createSignhookServer(options: ServerOptions = {}): {
         const rawBody = await readBody(req);
         const headers = normalizeHeaders(req.headers);
         const channel = pathname.slice("/in".length).replace(/^\//, "") || "default";
-        const query = Object.fromEntries(reqUrl.searchParams.entries());
 
+        const quota = tenantStore.canIngest(channel);
+        if (!quota.allowed) {
+          sendJson(res, 429, {
+            error: `Channel '${channel}' reached its '${quota.workspace.plan}' plan limit of ${quota.limit} monthly ingests. Upgrade at /pricing.`,
+          });
+          return;
+        }
+
+        const query = Object.fromEntries(reqUrl.searchParams.entries());
         const captured: CapturedWebhook = {
           id: `evt_${crypto.randomUUID().slice(0, 8)}`,
           channel,
@@ -115,6 +188,7 @@ export function createSignhookServer(options: ServerOptions = {}): {
         };
 
         store.add(captured);
+        const workspace = tenantStore.recordIngest(channel);
 
         if (options.autoForward && options.targetUrl) {
           const attempt = await executeReplay({
@@ -123,11 +197,15 @@ export function createSignhookServer(options: ServerOptions = {}): {
             headers,
             provider: options.forwardProvider ?? "none",
             secret: options.forwardSecret,
+            maxRetries: PLAN_LIMITS[workspace.plan].maxRetries,
+            retryDelayMs: options.retryDelayMs,
           });
           store.addReplay(captured.id, attempt);
+          tenantStore.recordReplay(channel);
+          await dispatchFailureAlert(workspace, captured, attempt);
         }
 
-        sendJson(res, 202, { accepted: true, eventId: captured.id, channel });
+        sendJson(res, 202, { accepted: true, eventId: captured.id, channel, plan: workspace.plan });
         return;
       }
 
@@ -145,9 +223,9 @@ export function createSignhookServer(options: ServerOptions = {}): {
 
         const event: CapturedWebhook = {
           id: `evt_${crypto.randomUUID().slice(0, 8)}`,
-          channel: "preset",
+          channel: "default",
           method: "POST",
-          path: "/in/preset",
+          path: "/in/default",
           query: {},
           headers,
           rawBody,
@@ -189,12 +267,25 @@ export function createSignhookServer(options: ServerOptions = {}): {
           provider?: WebhookProvider;
           secret?: string;
           rawBody?: string;
+          maxRetries?: number;
         };
         const ev = parsed.eventId ? store.get(parsed.eventId) : undefined;
         if (!ev) {
           sendJson(res, 404, { error: "Captured event not found." });
           return;
         }
+
+        const replayQuota = tenantStore.canReplay(ev.channel);
+        if (!replayQuota.allowed) {
+          sendJson(res, 429, {
+            error: `Channel '${ev.channel}' reached its '${replayQuota.workspace.plan}' replay limit (${replayQuota.limit}). Upgrade at /pricing.`,
+          });
+          return;
+        }
+
+        const planMaxRetries = PLAN_LIMITS[replayQuota.workspace.plan].maxRetries;
+        const maxRetries = Math.min(parsed.maxRetries ?? planMaxRetries, planMaxRetries);
+
         const targetUrl = parsed.targetUrl || defaultTarget;
         const attempt = await executeReplay({
           targetUrl,
@@ -202,8 +293,12 @@ export function createSignhookServer(options: ServerOptions = {}): {
           headers: ev.headers,
           provider: parsed.provider ?? ev.detectedProvider,
           secret: parsed.secret,
+          maxRetries,
+          retryDelayMs: options.retryDelayMs,
         });
         store.addReplay(ev.id, attempt);
+        const ws = tenantStore.recordReplay(ev.channel);
+        await dispatchFailureAlert(ws, ev, attempt);
         sendJson(res, 200, { attempt });
         return;
       }
@@ -214,5 +309,5 @@ export function createSignhookServer(options: ServerOptions = {}): {
     }
   });
 
-  return { server, store };
+  return { server, store, tenantStore };
 }

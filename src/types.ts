@@ -1,11 +1,26 @@
 export type WebhookProvider = "stripe" | "github" | "shopify" | "hmac-sha256" | "none";
 
+export type PlanTier = "free" | "pro" | "team";
+
+export interface TenantWorkspace {
+  channel: string;
+  apiKey: string;
+  plan: PlanTier;
+  customerEmail?: string;
+  stripeCustomerId?: string;
+  alertWebhookUrl?: string;
+  ingestCount: number;
+  replayCount: number;
+  updatedAt: string;
+}
+
 export interface ReplayAttempt {
   id: string;
   targetUrl: string;
   provider: WebhookProvider;
   signed: boolean;
   statusCode: number | null;
+  attemptsUsed: number;
   durationMs: number;
   responseBody: string;
   error?: string;
