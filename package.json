@@ -1,0 +1,49 @@
+{
+  "name": "signhook",
+  "version": "0.1.0",
+  "description": "Zero-dependency webhook inspector, cryptographic signature re-signer (Stripe, GitHub, Shopify, HMAC), synthetic event tester, and localhost replay workbench.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "signhook": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "npm run build && node dist/cli.js",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepublishOnly": "npm test"
+  },
+  "keywords": [
+    "webhook",
+    "stripe",
+    "github-webhooks",
+    "developer-tools",
+    "replay",
+    "hmac",
+    "localhost",
+    "debugging",
+    "cli",
+    "open-core"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}
