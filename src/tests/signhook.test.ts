@@ -28,7 +28,16 @@ describe("signing and verification", () => {
     const secret = "whsec_unit_test_secret";
     const nowUnix = 1797200000;
 
-    for (const provider of ["stripe", "github", "shopify", "hmac-sha256"] as const) {
+    for (const provider of [
+      "stripe",
+      "razorpay",
+      "github",
+      "shopify",
+      "slack",
+      "linear",
+      "svix",
+      "hmac-sha256",
+    ] as const) {
       const headers = signWebhookPayload(body, provider, secret, nowUnix);
       assert.equal(detectWebhookProvider(headers), provider);
 
@@ -49,6 +58,11 @@ describe("signing and verification", () => {
     });
     assert.equal(expired.valid, false);
     assert.match(expired.reason, /tolerance/);
+
+    const svixSecret = `whsec_${Buffer.from("svix_raw_key_32bytes_padding_123").toString("base64")}`;
+    const svixHeaders = signWebhookPayload(body, "svix", svixSecret, nowUnix, { svixId: "msg_custom_1" });
+    assert.equal(detectWebhookProvider(svixHeaders), "svix");
+    assert.equal(verifyWebhookSignature(body, svixHeaders, "svix", svixSecret, { nowUnix }).valid, true);
   });
 });
 
@@ -275,6 +289,20 @@ describe("signhook HTTP server and localhost replay", () => {
     });
     assert.equal(cancelRes.status, 200);
     assert.equal(tenantStore.getOrCreate("acme").plan, "free");
+
+    // Razorpay billing webhook upgrades channel cleanly
+    const rzpBody = JSON.stringify({
+      event: "subscription.activated",
+      payload: { subscription: { entity: { id: "sub_rzp_1", notes: { channel: "india-saas", plan: "team" } } } },
+    });
+    const rzpHeaders = signWebhookPayload(rzpBody, "razorpay", billingSecret);
+    const rzpRes = await fetch(`${baseUrl}/api/billing/webhook`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...rzpHeaders },
+      body: rzpBody,
+    });
+    assert.equal(rzpRes.status, 200);
+    assert.equal(tenantStore.getOrCreate("india-saas").plan, "team");
   });
 
   it("supports CLI sign and verify commands cleanly", () => {

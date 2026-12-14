@@ -1,8 +1,17 @@
 {
   "name": "signhook",
   "version": "0.2.0",
-  "description": "Zero-dependency webhook inspector, cryptographic signature re-signer (Stripe, GitHub, Shopify, HMAC), synthetic event tester, and localhost replay workbench.",
+  "description": "Zero-dependency webhook inspector, cryptographic signature re-signer (Stripe, Razorpay, GitHub, Shopify, Slack, Linear, Svix/Clerk, HMAC), synthetic event tester, and localhost replay workbench.",
   "license": "MIT",
+  "author": "Aaryan Vyas (https://github.com/Aaryanvyas)",
+  "homepage": "https://aaryanvyas.github.io/signhook/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aaryanvyas/signhook.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Aaryanvyas/signhook/issues"
+  },
   "type": "module",
   "bin": {
     "signhook": "./dist/cli.js"
@@ -28,12 +37,16 @@
     "start": "npm run build && node dist/cli.js",
     "test": "npm run build && node --test dist/tests/*.test.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepack": "npm run build",
     "prepublishOnly": "npm test"
   },
   "keywords": [
     "webhook",
     "stripe",
+    "razorpay",
     "github-webhooks",
+    "svix",
+    "slack",
     "developer-tools",
     "replay",
     "hmac",

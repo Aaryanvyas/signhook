@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createSignhookServer } from "./server.js";
-import { signWebhookPayload, verifyWebhookSignature } from "./signing.js";
+import { PROVIDER_SIGNATURE_HEADERS, signWebhookPayload, verifyWebhookSignature } from "./signing.js";
 import type { WebhookProvider } from "./types.js";
 
 const VERSION = "0.2.0";
@@ -11,21 +11,23 @@ const HELP_TEXT = `signhook v${VERSION} — Webhook inspector, cryptographic re-
 
 Usage:
   signhook [start] [options]
-  signhook sign --provider <stripe|github|shopify|hmac-sha256> --secret <sec> --file <payload.json>
-  signhook verify --provider <stripe|github|shopify|hmac-sha256> --secret <sec> --header <sig> --file <payload.json>
+  signhook sign --provider <stripe|razorpay|github|shopify|slack|linear|svix|hmac-sha256> --secret <sec> --file <payload.json>
+  signhook verify --provider <stripe|razorpay|github|shopify|slack|linear|svix|hmac-sha256> --secret <sec> --header <sig> --file <payload.json>
 
 Options:
   --port <num>            Port for the workbench & capture server (default: process.env.PORT or 4040)
   --host <addr>           Bind address (default: 127.0.0.1; use 0.0.0.0 in Cloud/Docker)
   --cloud                 Enable multi-tenant Cloud quota & Pro/Team billing enforcement
   --target <url>          Default target URL for localhost replays (default: http://localhost:3000/api/webhooks)
-  --store <path>          Persist captured webhooks to JSON file (default: .signhook/events.json)
+  --store <path>          Persist captured webhooks to JSON file (default: <SIGNHOOK_DATA_DIR or .signhook>/events.json)
   --no-store              Keep captured events in memory only
   --forward               Immediately forward captured /in/* requests to --target
-  --provider <name>       Provider signing format: stripe | github | shopify | hmac-sha256 | none
+  --provider <name>       Provider signing format: stripe | razorpay | github | shopify | slack | linear | svix | hmac-sha256 | none
   --secret <value>        Signing secret for re-signing / verifying
   --file <path>           JSON payload file for 'sign' or 'verify'
   --header <value>        Signature header value for 'verify'
+  --timestamp <unix>      Explicit Unix timestamp for Stripe / Slack / Svix signing or verification
+  --svix-id <id>          Explicit svix-id header for Svix / Clerk signing or verification
   -h, --help              Show this help message
   -v, --version           Show version number
 `;
@@ -58,7 +60,10 @@ export function runCli(argv: string[] = process.argv.slice(2)): number | Promise
       return 2;
     }
     const rawBody = fs.readFileSync(path.resolve(filePath), "utf8");
-    const headers = signWebhookPayload(rawBody, provider, secret);
+    const tsArg = getArg(argv, "--timestamp");
+    const tsUnix = tsArg ? Number(tsArg) : undefined;
+    const svixId = getArg(argv, "--svix-id");
+    const headers = signWebhookPayload(rawBody, provider, secret, tsUnix, { svixId });
     console.log(JSON.stringify(headers, null, 2));
     return 0;
   }
@@ -73,14 +78,15 @@ export function runCli(argv: string[] = process.argv.slice(2)): number | Promise
       return 2;
     }
     const rawBody = fs.readFileSync(path.resolve(filePath), "utf8");
-    const headerKeyMap: Record<WebhookProvider, string> = {
-      stripe: "Stripe-Signature",
-      github: "X-Hub-Signature-256",
-      shopify: "X-Shopify-Hmac-Sha256",
-      "hmac-sha256": "X-Signature-256",
-      none: "",
-    };
-    const headers: Record<string, string> = headerKeyMap[provider] ? { [headerKeyMap[provider]]: headerVal } : {};
+    const sigHeaderName = PROVIDER_SIGNATURE_HEADERS[provider];
+    const headers: Record<string, string> = sigHeaderName ? { [sigHeaderName]: headerVal } : {};
+    const tsArg = getArg(argv, "--timestamp");
+    if (provider === "slack" && tsArg) headers["X-Slack-Request-Timestamp"] = tsArg;
+    if (provider === "svix") {
+      if (tsArg) headers["svix-timestamp"] = tsArg;
+      const svixId = getArg(argv, "--svix-id");
+      if (svixId) headers["svix-id"] = svixId;
+    }
     const result = verifyWebhookSignature(rawBody, headers, provider, secret);
     console.log(JSON.stringify(result, null, 2));
     return result.valid ? 0 : 1;
@@ -100,12 +106,13 @@ export function runCli(argv: string[] = process.argv.slice(2)): number | Promise
   const cloudMode = argv.includes("--cloud") || process.env.SIGNHOOK_CLOUD_MODE === "true";
   const host = getArg(argv, "--host") ?? (cloudMode ? "0.0.0.0" : "127.0.0.1");
   const targetUrl = getArg(argv, "--target") ?? "http://localhost:3000/api/webhooks";
+  const dataDir = process.env.SIGNHOOK_DATA_DIR || ".signhook";
   const storeFile = argv.includes("--no-store")
     ? null
-    : path.resolve(getArg(argv, "--store") ?? ".signhook/events.json");
+    : path.resolve(getArg(argv, "--store") ?? path.join(dataDir, "events.json"));
   const tenantStoreFile = argv.includes("--no-store")
     ? null
-    : path.resolve(path.dirname(storeFile ?? ".signhook/events.json"), "tenants.json");
+    : path.resolve(path.dirname(storeFile ?? path.join(dataDir, "events.json")), "tenants.json");
   const autoForward = argv.includes("--forward");
   const forwardProvider = (getArg(argv, "--provider") ?? "none") as WebhookProvider;
   const forwardSecret = getArg(argv, "--secret");

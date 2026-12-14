@@ -1,10 +1,11 @@
 import type { WebhookPreset } from "./presets.js";
-import type { TenantWorkspace } from "./types.js";
+import type { TenantWorkspace, WebhookProvider } from "./types.js";
 
 export function renderWorkbenchHtml(options: {
   port: number;
   defaultTarget: string;
   presets: WebhookPreset[];
+  providers: readonly WebhookProvider[];
   cloudMode: boolean;
   planLabel: string;
 }): string {
@@ -13,6 +14,7 @@ export function renderWorkbenchHtml(options: {
     defaultTarget: options.defaultTarget,
     cloudMode: options.cloudMode,
     planLabel: options.planLabel,
+    providers: options.providers,
     presets: options.presets.map((p) => ({ id: p.id, label: p.label, provider: p.provider })),
   }).replace(/</g, "\\u003c");
 
@@ -293,7 +295,7 @@ export function renderWorkbenchHtml(options: {
       const controls = createEl("div", { className: "grid-2" });
       const targetInput = createEl("input", { type: "text", id: "targetUrl", value: BOOT.defaultTarget, placeholder: "http://localhost:3000/api/webhook" });
       const providerSelect = createEl("select", { id: "providerSelect" });
-      ["stripe", "github", "shopify", "hmac-sha256", "none"].forEach((p) => {
+      BOOT.providers.forEach((p) => {
         const opt = createEl("option", { value: p }, p);
         if (p === ev.detectedProvider) opt.selected = true;
         providerSelect.appendChild(opt);

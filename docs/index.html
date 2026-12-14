@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SignHook — Webhook Signature Debugger, Re-Signer &amp; Replay Workbench</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080b12;
+      --panel: #111624;
+      --border: #27324a;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #34d399;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: radial-gradient(circle at top, #131c33 0%, var(--bg) 55%);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 72px; }
+    nav { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .brand { font-weight: 800; font-size: 1.2rem; }
+    .nav-links { display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn {
+      display: inline-block;
+      text-decoration: none;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.88rem;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .btn.primary { background: #0284c7; border-color: #0ea5e9; color: #fff; }
+    .hero { margin-top: 38px; }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--accent);
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+    }
+    h1 { font-size: clamp(2rem, 4vw, 3rem); line-height: 1.12; margin: 14px 0 12px; letter-spacing: -0.03em; }
+    .sub { color: var(--muted); max-width: 70ch; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-top: 22px; }
+    .card h2 { margin: 0 0 10px; font-size: 1rem; color: var(--accent); }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-top: 14px; }
+    .tier { background: #0b0f1b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .tier.featured { border-color: var(--accent); }
+    .price { font-size: 1.7rem; font-weight: 800; margin: 4px 0; }
+    input, select, textarea {
+      width: 100%;
+      padding: 9px 10px;
+      background: #06080f;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.82rem;
+    }
+    textarea { min-height: 125px; resize: vertical; }
+    pre {
+      margin: 8px 0 0;
+      padding: 12px;
+      background: #06080f;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: ui-monospace, monospace;
+      font-size: 0.82rem;
+    }
+    label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
+    footer { margin-top: 40px; color: var(--muted); font-size: 0.85rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav>
+      <div class="brand">SignHook</div>
+      <div class="nav-links">
+        <a class="btn" href="https://github.com/Aaryanvyas/signhook">GitHub Repo</a>
+        <a class="btn primary" href="https://github.com/sponsors/Aaryanvyas">Sponsor / SignHook Cloud</a>
+      </div>
+    </nav>
+
+    <section class="hero">
+      <span class="badge">Zero Runtime Dependencies • Stripe • Razorpay • Svix/Clerk • GitHub • Shopify • Slack • Linear</span>
+      <h1>Edit, Cryptographically Re-Sign, and Replay Webhooks to Localhost.</h1>
+      <p class="sub">
+        Stop failing <code>stripe.webhooks.constructEvent()</code> or HMAC verification whenever you edit a test JSON payload.
+        SignHook runs locally with <code>npx signhook</code> or as a multi-tenant Cloud relay.
+      </p>
+      <pre>npx signhook --port 4040 --target http://localhost:3000/api/webhooks</pre>
+    </section>
+
+    <section class="card">
+      <h2>Live Browser Webhook Header Generator (100% Client-Side Web Crypto)</h2>
+      <div class="grid-2" style="margin-bottom: 12px;">
+        <div>
+          <label for="provider">Provider</label>
+          <select id="provider">
+            <option value="stripe">Stripe (Stripe-Signature)</option>
+            <option value="razorpay">Razorpay (X-Razorpay-Signature)</option>
+            <option value="github">GitHub (X-Hub-Signature-256)</option>
+            <option value="shopify">Shopify (X-Shopify-Hmac-Sha256)</option>
+            <option value="slack">Slack (X-Slack-Signature)</option>
+            <option value="linear">Linear (Linear-Signature)</option>
+            <option value="svix">Clerk / Svix (svix-signature)</option>
+            <option value="hmac-sha256">Generic HMAC (X-Signature-256)</option>
+          </select>
+        </div>
+        <div>
+          <label for="secret">Webhook Secret</label>
+          <input id="secret" type="text" value="whsec_signhook_demo" />
+        </div>
+      </div>
+      <label for="payload">Raw JSON Body</label>
+      <textarea id="payload">{"id":"evt_demo_123","type":"checkout.session.completed","amount":2900}</textarea>
+      <pre id="headersOut">Computing signature...</pre>
+    </section>
+
+    <section class="card">
+      <h2>Open Core &amp; Hosted Cloud Plans</h2>
+      <div class="tiers">
+        <div class="tier">
+          <strong>Open Source CLI</strong>
+          <div class="price">$0</div>
+          <p class="sub">Unlimited local capture, re-signing, and synthetic presets under MIT.</p>
+        </div>
+        <div class="tier featured">
+          <strong>Indie Pro</strong>
+          <div class="price">$9/mo</div>
+          <p class="sub">Permanent HTTPS ingest URLs, 25k monthly events, 3x automatic retries, Slack/Discord 5xx alerts.</p>
+        </div>
+        <div class="tier">
+          <strong>Team</strong>
+          <div class="price">$29/mo</div>
+          <p class="sub">250k monthly events, 5x retries, shared channels, Stripe/Razorpay/Lemon Squeezy billing ready.</p>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span>Built by <a href="https://github.com/Aaryanvyas">Aaryan Vyas</a></span>
+      <span><a href="https://github.com/Aaryanvyas/signhook/blob/main/CONTRIBUTING.md">Contributing</a> • MIT License</span>
+    </footer>
+  </div>
+
+  <script>
+    const enc = new TextEncoder();
+
+    function toHex(buf) {
+      return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    function toB64(buf) {
+      let bin = "";
+      new Uint8Array(buf).forEach((b) => { bin += String.fromCharCode(b); });
+      return btoa(bin);
+    }
+
+    function decodeSecret(provider, secret) {
+      if (provider === "svix" && secret.startsWith("whsec_")) {
+        const bin = atob(secret.slice(6));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+        return bytes;
+      }
+      return enc.encode(secret);
+    }
+
+    async function hmac(keyBytes, message) {
+      const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+      return crypto.subtle.sign("HMAC", key, enc.encode(message));
+    }
+
+    async function computeHeaders() {
+      const provider = document.getElementById("provider").value;
+      const secret = document.getElementById("secret").value || "demo";
+      const body = document.getElementById("payload").value;
+      const ts = Math.floor(Date.now() / 1000);
+      const out = document.getElementById("headersOut");
+
+      try {
+        const keyBytes = decodeSecret(provider, secret);
+        let headers = {};
+        if (provider === "stripe") {
+          headers = { "Stripe-Signature": `t=${ts},v1=${toHex(await hmac(keyBytes, `${ts}.${body}`))}` };
+        } else if (provider === "razorpay") {
+          headers = { "X-Razorpay-Signature": toHex(await hmac(keyBytes, body)) };
+        } else if (provider === "github") {
+          headers = { "X-Hub-Signature-256": `sha256=${toHex(await hmac(keyBytes, body))}` };
+        } else if (provider === "shopify") {
+          headers = { "X-Shopify-Hmac-Sha256": toB64(await hmac(keyBytes, body)) };
+        } else if (provider === "slack") {
+          headers = {
+            "X-Slack-Request-Timestamp": String(ts),
+            "X-Slack-Signature": `v0=${toHex(await hmac(keyBytes, `v0:${ts}:${body}`))}`,
+          };
+        } else if (provider === "linear") {
+          headers = { "Linear-Signature": toHex(await hmac(keyBytes, body)) };
+        } else if (provider === "svix") {
+          const id = `msg_${ts}_signhook`;
+          headers = {
+            "svix-id": id,
+            "svix-timestamp": String(ts),
+            "svix-signature": `v1,${toB64(await hmac(keyBytes, `${id}.${ts}.${body}`))}`,
+          };
+        } else {
+          headers = { "X-Signature-256": `sha256=${toHex(await hmac(keyBytes, body))}` };
+        }
+        out.textContent = JSON.stringify(headers, null, 2);
+      } catch (err) {
+        out.textContent = "Error: " + err.message;
+      }
+    }
+
+    ["provider", "secret", "payload"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", computeHeaders);
+    });
+    computeHeaders();
+  </script>
+</body>
+</html>

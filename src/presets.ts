@@ -88,4 +88,72 @@ export const WEBHOOK_PRESETS: WebhookPreset[] = [
       financial_status: "paid",
     },
   },
+  {
+    id: "razorpay-payment",
+    label: "Razorpay: payment.captured",
+    provider: "razorpay",
+    extraHeaders: { "user-agent": "Razorpay-Webhook/v1" },
+    payload: {
+      entity: "event",
+      account_id: "acc_demo_99",
+      event: "payment.captured",
+      payload: {
+        payment: {
+          entity: {
+            id: "pay_demo_123",
+            amount: 79900,
+            currency: "INR",
+            status: "captured",
+            email: "dev@example.in",
+          },
+        },
+      },
+    },
+  },
+  {
+    id: "svix-clerk",
+    label: "Clerk / Svix: user.created",
+    provider: "svix",
+    extraHeaders: { "user-agent": "Svix-Webhooks/1.0" },
+    payload: {
+      type: "user.created",
+      object: "event",
+      data: {
+        id: "user_demo_24",
+        email_addresses: [{ email_address: "builder@example.com" }],
+        username: "builder24",
+      },
+    },
+  },
+  {
+    id: "slack-event",
+    label: "Slack: app_mention event",
+    provider: "slack",
+    extraHeaders: { "user-agent": "Slackbot 1.0 (+https://api.slack.com/robots)" },
+    payload: {
+      type: "event_callback",
+      team_id: "T_DEMO_1",
+      event: {
+        type: "app_mention",
+        user: "U_DEMO_1",
+        text: "<@U_SIGNHOOK> replay failed webhooks",
+        channel: "C_ALERTS",
+      },
+    },
+  },
+  {
+    id: "linear-issue",
+    label: "Linear: Issue created",
+    provider: "linear",
+    extraHeaders: { "linear-event": "Issue", "user-agent": "Linear-Webhook" },
+    payload: {
+      action: "create",
+      type: "Issue",
+      data: {
+        id: "iss_demo_101",
+        title: "Verify billing webhook idempotency",
+        priority: 2,
+      },
+    },
+  },
 ];

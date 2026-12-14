@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { verifyWebhookSignature } from "./signing.js";
+import { getHeaderCaseInsensitive, timingSafeHexEquals, verifyWebhookSignature } from "./signing.js";
 import type { CapturedWebhook, PlanTier, ReplayAttempt, TenantWorkspace } from "./types.js";
 
 export interface PlanLimits {
@@ -152,44 +152,90 @@ export class TenantStore {
   }
 }
 
+function normalizePlan(rawPlan?: string): PlanTier {
+  return rawPlan === "team" || rawPlan === "pro" ? rawPlan : "pro";
+}
+
 export function applyBillingWebhook(options: {
   rawBody: string;
   headers: Record<string, string>;
   billingSecret: string;
   tenantStore: TenantStore;
 }): { ok: boolean; status: number; message: string; workspace?: TenantWorkspace } {
-  const verify = verifyWebhookSignature(
-    options.rawBody,
-    options.headers,
-    "stripe",
-    options.billingSecret,
-  );
-  if (!verify.valid) {
-    return { ok: false, status: 401, message: verify.reason };
+  const isRazorpay = Boolean(getHeaderCaseInsensitive(options.headers, "x-razorpay-signature"));
+  const lemonSig = getHeaderCaseInsensitive(options.headers, "x-signature");
+  const isLemonSqueezy = Boolean(lemonSig && !getHeaderCaseInsensitive(options.headers, "stripe-signature"));
+
+  if (isRazorpay) {
+    const verify = verifyWebhookSignature(options.rawBody, options.headers, "razorpay", options.billingSecret);
+    if (!verify.valid) {
+      return { ok: false, status: 401, message: verify.reason };
+    }
+  } else if (isLemonSqueezy) {
+    const expected = crypto.createHmac("sha256", options.billingSecret).update(options.rawBody, "utf8").digest("hex");
+    if (!lemonSig || !timingSafeHexEquals(lemonSig, expected)) {
+      return { ok: false, status: 401, message: "Invalid Lemon Squeezy X-Signature digest." };
+    }
+  } else {
+    const verify = verifyWebhookSignature(options.rawBody, options.headers, "stripe", options.billingSecret);
+    if (!verify.valid) {
+      return { ok: false, status: 401, message: verify.reason };
+    }
   }
 
-  let event: {
-    type?: string;
-    data?: {
-      object?: {
-        customer?: string;
-        customer_email?: string;
-        metadata?: { channel?: string; plan?: string };
-      };
-    };
-  };
+  let parsed: Record<string, any>;
   try {
-    event = JSON.parse(options.rawBody);
+    parsed = JSON.parse(options.rawBody) as Record<string, any>;
   } catch {
     return { ok: false, status: 400, message: "Invalid JSON billing payload." };
   }
 
-  const obj = event.data?.object ?? {};
-  const channel = obj.metadata?.channel || "default";
-  const rawPlan = obj.metadata?.plan;
-  const plan: PlanTier = rawPlan === "team" || rawPlan === "pro" ? rawPlan : "pro";
+  if (isRazorpay) {
+    const eventName = String(parsed.event ?? "unknown");
+    const entity = parsed.payload?.subscription?.entity ?? parsed.payload?.payment?.entity ?? {};
+    const channel = String(entity.notes?.channel || "default");
+    const plan = normalizePlan(entity.notes?.plan);
 
-  if (event.type === "checkout.session.completed" || event.type === "customer.subscription.updated") {
+    if (eventName === "subscription.activated" || eventName === "subscription.charged" || eventName === "payment.captured") {
+      const ws = options.tenantStore.setPlan(channel, plan, {
+        customerEmail: entity.email,
+        stripeCustomerId: entity.customer_id ?? entity.id,
+      });
+      return { ok: true, status: 200, message: `Upgraded channel '${channel}' to '${ws.plan}' via Razorpay.`, workspace: ws };
+    }
+    if (eventName === "subscription.cancelled" || eventName === "subscription.halted") {
+      const ws = options.tenantStore.setPlan(channel, "free");
+      return { ok: true, status: 200, message: `Downgraded channel '${channel}' to 'free' via Razorpay.`, workspace: ws };
+    }
+    return { ok: true, status: 200, message: `Ignored Razorpay event '${eventName}'.` };
+  }
+
+  if (isLemonSqueezy) {
+    const eventName = String(parsed.meta?.event_name ?? "unknown");
+    const custom = parsed.meta?.custom_data ?? {};
+    const attrs = parsed.data?.attributes ?? {};
+    const channel = String(custom.channel || "default");
+    const plan = normalizePlan(custom.plan);
+
+    if (eventName === "subscription_created" || eventName === "subscription_updated" || eventName === "order_created") {
+      const ws = options.tenantStore.setPlan(channel, plan, {
+        customerEmail: attrs.user_email,
+        stripeCustomerId: attrs.customer_id ? String(attrs.customer_id) : undefined,
+      });
+      return { ok: true, status: 200, message: `Upgraded channel '${channel}' to '${ws.plan}' via Lemon Squeezy.`, workspace: ws };
+    }
+    if (eventName === "subscription_cancelled" || eventName === "subscription_expired") {
+      const ws = options.tenantStore.setPlan(channel, "free");
+      return { ok: true, status: 200, message: `Downgraded channel '${channel}' to 'free' via Lemon Squeezy.`, workspace: ws };
+    }
+    return { ok: true, status: 200, message: `Ignored Lemon Squeezy event '${eventName}'.` };
+  }
+
+  const obj = parsed.data?.object ?? {};
+  const channel = String(obj.metadata?.channel || "default");
+  const plan = normalizePlan(obj.metadata?.plan);
+
+  if (parsed.type === "checkout.session.completed" || parsed.type === "customer.subscription.updated") {
     const ws = options.tenantStore.setPlan(channel, plan, {
       customerEmail: obj.customer_email,
       stripeCustomerId: obj.customer,
@@ -197,12 +243,12 @@ export function applyBillingWebhook(options: {
     return { ok: true, status: 200, message: `Upgraded channel '${channel}' to '${ws.plan}'.`, workspace: ws };
   }
 
-  if (event.type === "customer.subscription.deleted") {
+  if (parsed.type === "customer.subscription.deleted") {
     const ws = options.tenantStore.setPlan(channel, "free");
     return { ok: true, status: 200, message: `Downgraded channel '${channel}' to 'free'.`, workspace: ws };
   }
 
-  return { ok: true, status: 200, message: `Ignored event '${event.type ?? "unknown"}'.` };
+  return { ok: true, status: 200, message: `Ignored event '${String(parsed.type ?? "unknown")}'.` };
 }
 
 export async function dispatchFailureAlert(

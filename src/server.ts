@@ -3,7 +3,12 @@ import http from "node:http";
 import { applyBillingWebhook, dispatchFailureAlert, PLAN_LIMITS, TenantStore } from "./cloud.js";
 import { WEBHOOK_PRESETS } from "./presets.js";
 import { executeReplay } from "./replay.js";
-import { detectWebhookProvider, signWebhookPayload, verifyWebhookSignature } from "./signing.js";
+import {
+  detectWebhookProvider,
+  signWebhookPayload,
+  SUPPORTED_PROVIDERS,
+  verifyWebhookSignature,
+} from "./signing.js";
 import { WebhookStore } from "./store.js";
 import type { CapturedWebhook, WebhookProvider } from "./types.js";
 import { renderPricingHtml, renderWorkbenchHtml } from "./ui.js";
@@ -66,7 +71,13 @@ export function createSignhookServer(options: ServerOptions = {}): {
   const port = options.port ?? 4040;
   const defaultTarget = options.targetUrl ?? "http://localhost:3000/api/webhooks";
   const cloudMode = Boolean(options.cloudMode);
-  const billingSecret = options.billingSecret ?? process.env.STRIPE_BILLING_WEBHOOK_SECRET ?? "";
+  const billingSecret =
+    options.billingSecret ??
+    process.env.SIGNHOOK_BILLING_WEBHOOK_SECRET ??
+    process.env.STRIPE_BILLING_WEBHOOK_SECRET ??
+    process.env.RAZORPAY_WEBHOOK_SECRET ??
+    process.env.LEMONSQUEEZY_WEBHOOK_SECRET ??
+    "";
   const proCheckoutUrl =
     options.proCheckoutUrl ?? process.env.SIGNHOOK_PRO_CHECKOUT_URL ?? "https://github.com/sponsors/Aaryanvyas";
   const teamCheckoutUrl =
@@ -91,6 +102,7 @@ export function createSignhookServer(options: ServerOptions = {}): {
             port: actualPort,
             defaultTarget,
             presets: WEBHOOK_PRESETS,
+            providers: SUPPORTED_PROVIDERS,
             cloudMode,
             planLabel: cloudMode ? ws.plan.toUpperCase() : "MIT LOCAL",
           }),
@@ -139,7 +151,7 @@ export function createSignhookServer(options: ServerOptions = {}): {
 
       if (method === "POST" && pathname === "/api/billing/webhook") {
         if (!billingSecret) {
-          sendJson(res, 503, { error: "STRIPE_BILLING_WEBHOOK_SECRET is not configured." });
+          sendJson(res, 503, { error: "SIGNHOOK_BILLING_WEBHOOK_SECRET is not configured." });
           return;
         }
         const rawBody = await readBody(req);

@@ -4,7 +4,9 @@
 ![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
-**Zero-dependency webhook inspector, cryptographic re-signer (`Stripe`, `GitHub`, `Shopify`, `HMAC-SHA256`), synthetic event sender, and localhost replay workbench.**
+**Zero-dependency webhook inspector, cryptographic re-signer (`Stripe`, `Razorpay`, `GitHub`, `Shopify`, `Slack`, `Linear`, `Svix/Clerk`, `HMAC-SHA256`), synthetic event sender, and localhost replay workbench.**
+
+**[Try the Live Browser Signature Playground →](https://aaryanvyas.github.io/signhook/)**
 
 Stop failing `stripe.webhooks.constructEvent()` or GitHub HMAC checks whenever you tweak and replay a JSON payload against `localhost`.
 
@@ -68,18 +70,22 @@ Options:
 
 ## Supported Signature Formats
 
-| Provider | Header | Format |
+| Provider | Header(s) | Format |
 |---|---|---|
 | `stripe` | `Stripe-Signature` | `t=<unix>,v1=<hmac_sha256(t + "." + rawBody, secret)>` |
+| `razorpay` | `X-Razorpay-Signature` | `<hmac_sha256_hex(rawBody, secret)>` |
 | `github` | `X-Hub-Signature-256` | `sha256=<hmac_sha256_hex(rawBody, secret)>` |
 | `shopify` | `X-Shopify-Hmac-Sha256` | `<hmac_sha256_base64(rawBody, secret)>` |
+| `slack` | `X-Slack-Signature`, `X-Slack-Request-Timestamp` | `v0=<hmac_sha256_hex("v0:" + ts + ":" + rawBody, secret)>` |
+| `linear` | `Linear-Signature` | `<hmac_sha256_hex(rawBody, secret)>` |
+| `svix` | `svix-id`, `svix-timestamp`, `svix-signature` | `v1,<hmac_sha256_base64(id + "." + ts + "." + rawBody, secret)>` |
 | `hmac-sha256` | `X-Signature-256` | `sha256=<hmac_sha256_hex(rawBody, secret)>` |
 
 ---
 
-## Hosting SignHook Cloud (Docker / Render / Pro Billing)
+## Hosting SignHook Cloud (Fly.io / Render / Pro Billing)
 
-Deploy as a hosted SaaS using the included [Dockerfile](Dockerfile) or [render.yaml](render.yaml) with `--cloud`:
+Deploy as a persistent hosted SaaS using the included [Dockerfile](Dockerfile), [fly.toml](fly.toml) (recommended — always-on + persistent `/data` volume), or [render.yaml](render.yaml):
 
 | Plan | Price | Monthly Quotas | Retries & Alerts |
 |---|---|---|---|
@@ -89,8 +95,9 @@ Deploy as a hosted SaaS using the included [Dockerfile](Dockerfile) or [render.y
 
 Set these environment variables (see [.env.example](.env.example)) when deploying:
 - `SIGNHOOK_CLOUD_MODE=true`
-- `STRIPE_BILLING_WEBHOOK_SECRET=whsec_...` — enables `POST /api/billing/webhook` to verify `checkout.session.completed`, `customer.subscription.updated`, and `customer.subscription.deleted` events and upgrade/downgrade `metadata.channel` plans automatically.
-- `SIGNHOOK_PRO_CHECKOUT_URL` / `SIGNHOOK_TEAM_CHECKOUT_URL` — Stripe Payment Links shown on `/pricing`.
+- `SIGNHOOK_DATA_DIR=/data` (persistent directory for `events.json` and `tenants.json`)
+- `SIGNHOOK_BILLING_WEBHOOK_SECRET=...` — verifies **Stripe**, **Razorpay**, or **Lemon Squeezy** billing webhooks on `POST /api/billing/webhook` and automatically upgrades/downgrades channel plans.
+- `SIGNHOOK_PRO_CHECKOUT_URL` / `SIGNHOOK_TEAM_CHECKOUT_URL` — Payment Links shown on `/pricing`.
 
 ---
 

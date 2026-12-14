@@ -1,4 +1,13 @@
-export type WebhookProvider = "stripe" | "github" | "shopify" | "hmac-sha256" | "none";
+export type WebhookProvider =
+  | "stripe"
+  | "razorpay"
+  | "github"
+  | "shopify"
+  | "slack"
+  | "linear"
+  | "svix"
+  | "hmac-sha256"
+  | "none";
 
 export type PlanTier = "free" | "pro" | "team";
 
